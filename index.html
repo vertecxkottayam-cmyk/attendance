@@ -9,7 +9,13 @@
 :root{--bg:#f3f5f1;--card:#fff;--ink:#1d2b22;--mute:#5a6b60;--line:#d3dbd4;--go:#1f6b45;--on:#fff;--no:#a5303a;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 @media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#121a15;--card:#1b251f;--ink:#e3ece5;--mute:#9fb1a5;--line:#34443a;--go:#6cc596;--on:#0e1711;--no:#ee8a91;color-scheme:dark}}
 :root[data-theme="dark"]{--bg:#121a15;--card:#1b251f;--ink:#e3ece5;--mute:#9fb1a5;--line:#34443a;--go:#6cc596;--on:#0e1711;--no:#ee8a91;color-scheme:dark}
-*{box-sizing:border-box}
+*{box-sizing:border-box}[hidden]{display:none!important}
+.cal{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;margin:12px 0;text-align:center}
+.cal button{display:grid;align-content:start;min-height:64px;padding:4px 2px;font-size:11px;line-height:1.3}
+.cal button b{font-size:15px}.cal .lv{color:var(--no);font-weight:700}
+.cal button.off,.cal button.off[aria-pressed="true"]{background:#c22f37;border-color:#c22f37;color:#fff}
+.cal button.off .lv{color:#fff}.cal button[aria-pressed="true"]{outline:3px solid var(--ink)}
+.cal button[aria-pressed="true"] .lv{color:inherit}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
 main{max-width:900px;margin:auto;padding:18px 14px}
 h1{font-size:24px;margin:0 0 10px}h2{font-size:17px;margin:20px 0 8px}
@@ -40,12 +46,12 @@ button[data-s="H"][aria-pressed="true"],.cH{background:#f5cc29;border-color:#f5c
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
 <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
 <script>
-const TABS={att:'Daily attendance',rep:'Monthly and overtime',leave:'Leave',emp:'Employees'},QUOTA={Casual:12,Sick:10,Earned:15},ST={P:'Present',H:'Half day',A:'Absent',L:'Leave'};
+const TABS={cal:'Calendar',att:'Daily attendance',rep:'Monthly and overtime',leave:'Leave',emp:'Employees'},QUOTA={Casual:12,Sick:10,Earned:15},ST={P:'Present',H:'Half day',A:'Absent',L:'Leave'};
 const data={staff:{},days:{},leaves:{},settings:{}};
 let qwho='';
 const quota=(emp,k)=>data.staff[emp]?.q?.[k]??data.settings.quota?.[k]??QUOTA[k];
 const today=new Date().toLocaleDateString('en-CA');
-let tab='att',date=today,month=today.slice(0,7),branch='',edit=null,db=null,base='',queue=Promise.resolve();
+let calDay=today,tab='cal',date=today,month=today.slice(0,7),branch='',edit=null,db=null,base='',queue=Promise.resolve();
 const $=s=>document.querySelector(s),say=t=>$('#msg').textContent=t;
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 function put(kind,id,val){
@@ -54,7 +60,8 @@ function put(kind,id,val){
 }
 const staff=()=>Object.entries(data.staff).map(([id,e])=>({id,...e})).sort((a,b)=>a.id.localeCompare(b.id));
 const shown=()=>staff().filter(e=>!branch||e.branch===branch);
-const onLeave=(id,d)=>Object.values(data.leaves).find(l=>!l.cancelled&&l.emp===id&&d>=l.from&&d<=l.to&&new Date(d).getUTCDay()!==0);
+const onLeave=(id,d)=>Object.values(data.leaves).find(l=>!l.cancelled&&l.status!=='pending'&&l.emp===id&&d>=l.from&&d<=l.to&&new Date(d).getUTCDay()!==0);
+const waiting=d=>Object.values(data.leaves).filter(l=>!l.cancelled&&l.status==='pending'&&d>=l.from&&d<=l.to&&shown().some(e=>e.id===l.emp));
 const mark=(id,d)=>{const m=(data.days[d]||{})[id]||{};return{s:onLeave(id,d)?'L':m.s||'',ot:m.ot||0,r:m.r||''}};
 const setMark=(id,ch)=>put('days',date,{...data.days[date],[id]:{...(data.days[date]||{})[id],...ch}});
 const span=(a,b)=>{const out=[];for(let d=new Date(a);d<=new Date(b);d.setUTCDate(d.getUTCDate()+1))if(d.getUTCDay()!==0)out.push(d.toISOString().slice(0,10));return out};
@@ -67,7 +74,20 @@ function render(){
  $('#nav').innerHTML=Object.entries(TABS).map(([k,t])=>`<button data-tab="${k}" aria-pressed="${k===tab}">${t}</button>`).join('');
  const v=$('#view'),all=staff();
  if(!all.length&&tab!=='emp'){v.innerHTML='<p>Add your first employee under Employees to start.</p>';return}
- if(tab==='att'){
+ if(tab==='cal'){
+  const [y,mo]=month.split('-').map(Number),first=new Date(Date.UTC(y,mo-1,1)).getUTCDay(),len=new Date(Date.UTC(y,mo,0)).getUTCDate();
+  let cells=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'].map(x=>`<small>${x}</small>`).join('')+'<span></span>'.repeat(first);
+  for(let n=1;n<=len;n++){
+   const day=month+'-'+String(n).padStart(2,'0'),st=shown().map(e=>mark(e.id,day).s),l=st.filter(x=>x==='L').length,p=st.filter(x=>x==='P'||x==='H').length,w=waiting(day).length;
+   cells+=`<button class="${l?'off':''}" data-day="${day}" aria-pressed="${day===calDay}"><b>${n}</b>${l?`<span class="lv">${l} leave</span>`:''}${p?`<span>${p} in</span>`:''}${w?`<span>${w} asked</span>`:''}</button>`;
+  }
+  const groups=[['L','On leave'],['P','Present'],['H','Half day'],['A','Absent'],['','Not marked']].map(([k,t])=>{
+   const list=shown().filter(e=>mark(e.id,calDay).s===k);
+   if(!list.length)return '';
+   return `<h2>${t} (${list.length})</h2>`+table(['Name','Branch','Details'],list.map(e=>{const lv=onLeave(e.id,calDay);return `<tr><td>${esc(e.name)}</td><td>${esc(e.branch)}</td><td style="white-space:normal">${esc(lv?lv.type+' leave, '+lv.from+' to '+lv.to+(lv.reason?': '+lv.reason:''):mark(e.id,calDay).r)}</td></tr>`}).join(''));
+  }).join('');
+  v.innerHTML=`<div class="bar">${inp('Month','month','month',month)}${pick()}</div><div class="cal">${cells}</div><h2>Details for ${calDay}</h2>${waiting(calDay).length?'<h2>Waiting for approval</h2>'+table(['Name','Type','From','To','Reason'],waiting(calDay).map(l=>`<tr><td>${esc(data.staff[l.emp]?.name||l.emp)}</td><td>${l.type}</td><td>${l.from}</td><td>${l.to}</td><td>${esc(l.reason||'')}</td></tr>`).join('')):''}${groups}`;
+ }else if(tab==='att'){
   const c={P:0,H:0,A:0,L:0,'':0};
   const rows=shown().map(e=>{const m=mark(e.id,date);c[m.s]++;return `<tr><td>${e.id}</td><td>${esc(e.name)}</td><td>${esc(e.branch)}</td><td>${Object.entries(ST).filter(([k])=>k!=='L'||m.s==='L').map(([k,t])=>`<button data-id="${e.id}" data-s="${k}" aria-pressed="${m.s===k}">${t}</button>`).join(' ')}</td><td><input type="text" maxlength="200" data-why="${e.id}" value="${esc(m.r)}" aria-label="Reason of leave for ${esc(e.name)}"></td><td><input type="number" min="0" max="16" step="0.5" style="width:80px" data-ot="${e.id}" value="${m.ot||''}" aria-label="Overtime hours for ${esc(e.name)}"></td></tr>`}).join('');
   v.innerHTML=`<div class="bar">${inp('Date','date','date',date)}${pick()}<button id="all">Mark unmarked as present</button></div><p><span class="cP">${c.P} present</span> <span class="cH">${c.H} half day</span> <span class="cA">${c.A} absent</span> ${c.L} on leave, ${c['']} not marked</p>`+table(['ID','Name','Branch','Attendance','Reason of leave','Overtime hours'],rows);
@@ -79,7 +99,7 @@ function render(){
   v.innerHTML=`<div class="bar">${inp('Month','month','month',month)}${pick()}</div><h2>Branch totals</h2>`+table(['Branch',...head],Object.entries(totals).map(([b,t])=>`<tr><td>${esc(b)}</td>${Object.values(t).map(n=>`<td>${n}</td>`).join('')}</tr>`).join(''))+'<h2>By employee</h2>'+table(['Name','Branch',...head],rows);
  }else if(tab==='leave'){
   const yr=today.slice(0,4),ls=Object.entries(data.leaves).filter(([,l])=>!l.cancelled).sort((a,b)=>b[1].from.localeCompare(a[1].from));
-  v.innerHTML=`<h2>Yearly leave allotment</h2><div class="bar"><label>Applies to<select id="qwho">${options([['','All employees'],...all.map(e=>[e.id,e.id+' '+e.name])],qwho)}</select></label>${Object.keys(QUOTA).map(k=>inp(k+' days','q'+k,'number',quota(qwho,k))).join('')}<button class="main" id="addq">Save allotment</button></div><h2>Record leave</h2><div class="bar"><label>Employee<select id="who">${options(all.map(e=>[e.id,e.id+' '+e.name]))}</select></label><label>Type<select id="type">${options(Object.keys(QUOTA).map(k=>[k,k]))}</select></label>${inp('From','from','date')}${inp('To','to','date')}${inp('Reason','reason','text')}<button class="main" id="addl">Save leave</button></div><h2>Leave records</h2>`+table(['Employee','Type','From','To','Reason',''],ls.map(([id,l])=>`<tr><td>${esc(data.staff[l.emp]?.name||l.emp)}</td><td>${l.type}</td><td>${l.from}</td><td>${l.to}</td><td style="white-space:normal;min-width:160px">${esc(l.reason||'')}</td><td><button data-cancel="${id}">Cancel leave</button></td></tr>`).join(''))+`<h2>Days left in ${yr}</h2>`+table(['Employee',...Object.keys(QUOTA)],all.map(e=>`<tr><td>${esc(e.name)}</td>${Object.keys(QUOTA).map(k=>`<td>${quota(e.id,k)-ls.filter(([,l])=>l.emp===e.id&&l.type===k).flatMap(([,l])=>span(l.from,l.to)).filter(d=>d.startsWith(yr)).length} of ${quota(e.id,k)}</td>`).join('')}</tr>`).join(''));
+  v.innerHTML=`<h2>Yearly leave allotment</h2><div class="bar"><label>Applies to<select id="qwho">${options([['','All employees'],...all.map(e=>[e.id,e.id+' '+e.name])],qwho)}</select></label>${Object.keys(QUOTA).map(k=>inp(k+' days','q'+k,'number',quota(qwho,k))).join('')}<button class="main" id="addq">Save allotment</button></div><h2>Add WhatsApp leave request</h2><div class="bar"><label>Employee<select id="who">${options(all.map(e=>[e.id,e.id+' '+e.name]))}</select></label><label>Type<select id="type">${options(Object.keys(QUOTA).map(k=>[k,k]))}</select></label>${inp('Requested on','asked','date',today)}${inp('From','from','date')}${inp('To','to','date')}${inp('Reason','reason','text')}<button class="main" id="addl">Add request</button></div><h2>Requests and leave records</h2>`+table(['Employee','Requested on','Type','From','To','Reason','Status',''],ls.map(([id,l])=>`<tr><td>${esc(data.staff[l.emp]?.name||l.emp)}</td><td>${l.asked||''}</td><td>${l.type}</td><td>${l.from}</td><td>${l.to}</td><td style="white-space:normal;min-width:160px">${esc(l.reason||'')}</td><td>${l.status==='pending'?'Pending':'Approved'}</td><td>${l.status==='pending'?`<button class="main" data-ok="${id}">Approve</button> <button data-no="${id}">Reject</button>`:`<a href="https://wa.me/?text=${encodeURIComponent(`${data.staff[l.emp]?.name||l.emp}, your ${l.type} leave from ${l.from} to ${l.to} is approved.`)}" target="_blank" rel="noopener">Reply on WhatsApp</a> <button data-cancel="${id}">Cancel leave</button>`}</td></tr>`).join(''))+`<h2>Days left in ${yr}</h2>`+table(['Employee',...Object.keys(QUOTA)],all.map(e=>`<tr><td>${esc(e.name)}</td>${Object.keys(QUOTA).map(k=>`<td>${quota(e.id,k)-ls.filter(([,l])=>l.emp===e.id&&l.type===k&&l.status!=='pending').flatMap(([,l])=>span(l.from,l.to)).filter(d=>d.startsWith(yr)).length} of ${quota(e.id,k)}</td>`).join('')}</tr>`).join(''));
  }else{
   const e=data.staff[edit]||{name:'',branch:''};
   v.innerHTML=`<h2>${edit?'Edit '+edit:'Add employee'}</h2><div class="bar">${inp('Name','name','text',e.name)}${inp('Branch','br','text',e.branch)}<button class="main" id="adde">Save employee</button></div><h2>Employees</h2>`+table(['ID','Name','Branch',''],all.map(x=>`<tr><td>${x.id}</td><td>${esc(x.name)}</td><td>${esc(x.branch)}</td><td><button data-edit="${x.id}">Edit</button></td></tr>`).join(''));
@@ -90,6 +110,9 @@ document.addEventListener('click',ev=>{
  const d=b.dataset;say('');
  if(d.tab){tab=d.tab;edit=null}
  else if(d.s){if(d.s!=='L'){if(onLeave(d.id,date))return say('This person is on leave. Cancel the leave first.');setMark(d.id,{s:d.s})}}
+ else if(d.day)calDay=d.day;
+ else if(d.ok)put('leaves',d.ok,{...data.leaves[d.ok],status:'approved'});
+ else if(d.no)put('leaves',d.no,{...data.leaves[d.no],status:'rejected',cancelled:true});
  else if(d.edit)edit=d.edit;
  else if(d.cancel)put('leaves',d.cancel,{...data.leaves[d.cancel],cancelled:true});
  else if(b.id==='all')shown().forEach(e=>{if(!mark(e.id,date).s)setMark(e.id,{s:'P'})});
@@ -108,10 +131,10 @@ document.addEventListener('click',ev=>{
   if(from.slice(0,4)!==to.slice(0,4))return say('Record each year separately.');
   const days=span(from,to);
   if(!days.length)return say('Sunday is already a day off.');
-  if(days.some(x=>onLeave(emp,x)))return say('Leave is already recorded for some of these dates.');
+  if(Object.values(data.leaves).some(l=>!l.cancelled&&l.emp===emp&&l.from<=to&&l.to>=from))return say('Leave is already recorded for some of these dates.');
   const used=Object.values(data.leaves).filter(l=>!l.cancelled&&l.emp===emp&&l.type===type&&l.from.startsWith(from.slice(0,4))).flatMap(l=>span(l.from,l.to)).length;
   if(used+days.length>quota(emp,type))return say(`Only ${Math.max(0,quota(emp,type)-used)} ${type.toLowerCase()} days are left.`);
-  put('leaves','L'+Date.now(),{emp,type,from,to,reason:$('#reason').value.trim()});
+  put('leaves','L'+Date.now(),{emp,type,from,to,reason:$('#reason').value.trim(),status:'pending',asked:$('#asked').value||today});
  }
  render();
 });
@@ -120,7 +143,7 @@ document.addEventListener('change',ev=>{
  if(t.dataset.why){setMark(t.dataset.why,{r:t.value.trim()})}
  else if(t.dataset.ot){const n=Math.min(16,Math.max(0,+t.value||0));t.value=n||'';setMark(t.dataset.ot,{ot:n})}
  else if(t.id==='date'&&t.value){date=t.value;render()}
- else if(t.id==='month'&&t.value){month=t.value;render()}
+ else if(t.id==='month'&&t.value){month=t.value;calDay=month+'-01';render()}
  else if(t.id==='qwho'){qwho=t.value;render()}
  else if(t.id==='branch'){branch=t.value;render()}
 });
